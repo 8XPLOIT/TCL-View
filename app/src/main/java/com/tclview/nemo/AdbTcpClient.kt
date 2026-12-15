@@ -54,7 +54,7 @@ class AdbTcpClient(private val context: Context) {
         private set
 
     fun connect(host: String, port: Int, onStatus: (String) -> Unit): Boolean {
-        return try {
+        try {
             val s = Socket()
             s.tcpNoDelay = true
             s.connect(InetSocketAddress(host, port), 5000)
@@ -93,7 +93,7 @@ class AdbTcpClient(private val context: Context) {
         } catch (e: Exception) {
             close()
             onStatus("Gagal terhubung: ${e.message}")
-            false
+            return false
         }
     }
 

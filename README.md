@@ -16,4 +16,4 @@ Aplikasi remote view real-time dan kontrol remote fisik untuk **TCL Google TV V5
 ## Cara Build APK di GitHub
 1. Ekstrak seluruh isi file ZIP ini dan upload ke repositori GitHub Anda (cabang `main`).
 2. Buka tab **Actions** pada repositori GitHub.
-3. Pilih workflow **Build TCL View APK** dan unduh file **TCL-View-v1.1-debug** di bagian **Artifacts**.
+3. Pilih workflow **Build TCL View APK** dan unduh file **TCL-View-v1.1.1-debug** di bagian **Artifacts**.
