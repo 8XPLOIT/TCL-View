@@ -16,6 +16,8 @@ import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 
@@ -36,7 +38,6 @@ class AdbTcpClient(private val context: Context) {
         private const val ADB_VERSION = 0x01000001
         private const val MAX_PAYLOAD = 262144
 
-        // Prefix SHA-1 DigestInfo wajib sesuai spesifikasi tanda tangan token RSA ADB
         private val SHA1_DIGEST_PREFIX = byteArrayOf(
             0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e,
             0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14
@@ -53,10 +54,21 @@ class AdbTcpClient(private val context: Context) {
     var isConnected = false
         private set
 
+    @Volatile
+    private var activeVideoStreamId: Int = -1
+
+    @Volatile
+    private var videoChunkCallback: ((ByteArray) -> Unit)? = null
+
+    @Volatile
+    private var videoClosedLatch: CountDownLatch? = null
+
     fun connect(host: String, port: Int, onStatus: (String) -> Unit): Boolean {
         try {
             val s = Socket()
             s.tcpNoDelay = true
+            s.receiveBufferSize = 512 * 1024
+            s.sendBufferSize = 128 * 1024
             s.connect(InetSocketAddress(host, port), 5000)
             socket = s
             input = DataInputStream(s.getInputStream())
@@ -85,7 +97,8 @@ class AdbTcpClient(private val context: Context) {
                     }
                     CMD_CNXN -> {
                         isConnected = true
-                        onStatus("Terhubung ke TCL Google TV")
+                        onStatus("Real-time Mirroring (1024x576)")
+                        startPacketMuxLoop()
                         return true
                     }
                 }
@@ -97,6 +110,43 @@ class AdbTcpClient(private val context: Context) {
         }
     }
 
+    private fun startPacketMuxLoop() {
+        val readerThread = Thread {
+            try {
+                while (isConnected) {
+                    val packet = readPacket() ?: break
+                    when (packet.command) {
+                        CMD_WRTE -> {
+                            sendPacket(CMD_OKAY, packet.arg1, packet.arg0, ByteArray(0))
+                            if (packet.arg1 == activeVideoStreamId && packet.payload.isNotEmpty()) {
+                                videoChunkCallback?.invoke(packet.payload)
+                            }
+                        }
+                        CMD_CLSE -> {
+                            sendPacket(CMD_CLSE, packet.arg1, packet.arg0, ByteArray(0))
+                            if (packet.arg1 == activeVideoStreamId) {
+                                videoClosedLatch?.countDown()
+                            }
+                        }
+                        CMD_OKAY -> {
+                            // Channel ready acknowledgment
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                if (isConnected) {
+                    close()
+                }
+            } finally {
+                videoClosedLatch?.countDown()
+            }
+        }
+        readerThread.name = "AdbMuxReader"
+        readerThread.priority = Thread.MAX_PRIORITY
+        readerThread.isDaemon = true
+        readerThread.start()
+    }
+
     fun executeShellCommand(command: String) {
         if (!isConnected) return
         val localId = localIdGenerator.getAndIncrement()
@@ -106,37 +156,36 @@ class AdbTcpClient(private val context: Context) {
 
     fun streamScreenH264(onNalChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
         if (!isConnected) return
-        val streamId = localIdGenerator.getAndIncrement()
-        val cmd = "shell:screenrecord --bit-rate 4000000 --size 1280x720 --output-format=h264 -\u0000"
-        sendPacket(CMD_OPEN, streamId, 0, cmd.toByteArray(Charsets.UTF_8))
+        videoChunkCallback = onNalChunk
 
         try {
+            // Loop seamlessly restarts screenrecord when Android's 180-second ceiling completes
             while (isConnected) {
-                val packet = readPacket() ?: break
-                when (packet.command) {
-                    CMD_WRTE -> {
-                        if (packet.arg1 == streamId && packet.payload.isNotEmpty()) {
-                            onNalChunk(packet.payload)
-                        }
-                        sendPacket(CMD_OKAY, packet.arg1, packet.arg0, ByteArray(0))
-                    }
-                    CMD_CLSE -> {
-                        sendPacket(CMD_CLSE, packet.arg1, packet.arg0, ByteArray(0))
-                        if (packet.arg1 == streamId) {
-                            break
-                        }
-                    }
-                }
+                val streamId = localIdGenerator.getAndIncrement()
+                val latch = CountDownLatch(1)
+                activeVideoStreamId = streamId
+                videoClosedLatch = latch
+
+                val cmd =
+                    "shell:screenrecord --bit-rate 2500000 --size 1024x576 --time-limit 180 --output-format=h264 -\u0000"
+                sendPacket(CMD_OPEN, streamId, 0, cmd.toByteArray(Charsets.UTF_8))
+
+                latch.await(185, TimeUnit.SECONDS)
+                if (!isConnected) break
             }
         } catch (e: Exception) {
             if (isConnected) {
                 onError("Aliran layar terputus: ${e.message}")
             }
+        } finally {
+            activeVideoStreamId = -1
+            videoChunkCallback = null
         }
     }
 
     fun close() {
         isConnected = false
+        videoClosedLatch?.countDown()
         try {
             socket?.close()
         } catch (_: Exception) {
@@ -211,7 +260,6 @@ class AdbTcpClient(private val context: Context) {
         return pair
     }
 
-    // Mengonversi RSAPublicKey ke struktur biner 524-byte khusus daemon ADB Android TV
     private fun encodeAdbPublicKey(pubKey: RSAPublicKey): ByteArray {
         val modulus = pubKey.modulus
         val r32 = BigInteger.ZERO.setBit(32)

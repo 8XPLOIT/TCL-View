@@ -2,10 +2,10 @@
 <resources>
     <style name="Theme.TCLView" parent="Theme.MaterialComponents.DayNight.NoActionBar">
         <item name="colorPrimary">#E50914</item>
-        <item name="colorPrimaryVariant">#9B000E</item>
+        <item name="colorPrimaryVariant">#991B1B</item>
         <item name="colorOnPrimary">#FFFFFF</item>
-        <item name="android:windowBackground">#09090B</item>
-        <item name="android:statusBarColor">#D90416</item>
-        <item name="android:navigationBarColor">#09090B</item>
+        <item name="android:windowBackground">#0B0B0E</item>
+        <item name="android:statusBarColor">#0B0B0E</item>
+        <item name="android:navigationBarColor">#0B0B0E</item>
     </style>
 </resources>

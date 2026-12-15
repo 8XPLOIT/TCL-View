@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Outline
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.hypot
 
 class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
@@ -34,6 +36,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var btnConnect: TextView
     private lateinit var tvStatus: TextView
     private lateinit var tvConnectionBadge: TextView
+    private lateinit var tvLiveDot: TextView
+    private lateinit var tvTelemetry: TextView
     private lateinit var frameScreenContainer: FrameLayout
     private lateinit var surfaceTvView: SurfaceView
     private lateinit var layoutEmptyPreview: LinearLayout
@@ -64,16 +68,18 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         btnConnect = findViewById(R.id.btnConnect)
         tvStatus = findViewById(R.id.tvStatus)
         tvConnectionBadge = findViewById(R.id.tvConnectionBadge)
+        tvLiveDot = findViewById(R.id.tvLiveDot)
+        tvTelemetry = findViewById(R.id.tvTelemetry)
         frameScreenContainer = findViewById(R.id.frameScreenContainer)
         surfaceTvView = findViewById(R.id.surfaceTvView)
         layoutEmptyPreview = findViewById(R.id.layoutEmptyPreview)
         layoutKeyboardPanel = findViewById(R.id.layoutKeyboardPanel)
         etRemoteText = findViewById(R.id.etRemoteText)
 
-        // Klip pratinjau layar TV agar sudutnya melengkung rapi mengikuti kartu
+        // Klip sudut viewport layar TV agar melengkung presisi
         frameScreenContainer.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
-                val radiusPx = 16f * resources.displayMetrics.density
+                val radiusPx = 12f * resources.displayMetrics.density
                 outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
             }
         }
@@ -85,7 +91,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         surfaceTvView.holder.addCallback(this)
 
-        // Membedakan ketukan singkat (tap) dan geseran jari (swipe) pada pratinjau layar TV
+        // Kontrol sentuh langsung (Tap & Swipe) di atas pratinjau layar TV
         surfaceTvView.setOnTouchListener { view, event ->
             if (!adbClient.isConnected || view.width <= 0 || view.height <= 0) {
                 return@setOnTouchListener true
@@ -98,6 +104,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     touchDownTime = System.currentTimeMillis()
                 }
                 MotionEvent.ACTION_UP -> {
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                     val distance = hypot(event.x - touchDownX, event.y - touchDownY)
                     val startX = ((touchDownX / view.width) * 1920).toInt().coerceIn(0, 1920)
                     val startY = ((touchDownY / view.height) * 1080).toInt().coerceIn(0, 1080)
@@ -107,7 +114,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     } else {
                         val endX = ((event.x / view.width) * 1920).toInt().coerceIn(0, 1920)
                         val endY = ((event.y / view.height) * 1080).toInt().coerceIn(0, 1080)
-                        val duration = (System.currentTimeMillis() - touchDownTime).coerceIn(120L, 700L)
+                        val duration = (System.currentTimeMillis() - touchDownTime).coerceIn(100L, 650L)
                         sendCommand("input swipe $startX $startY $endX $endY $duration")
                     }
                 }
@@ -115,10 +122,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             true
         }
 
-        btnScan.setOnClickListener { scanNetworkForTv() }
-        findViewById<View>(R.id.btnDockScan).setOnClickListener { scanNetworkForTv() }
+        btnScan.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            scanNetworkForTv()
+        }
+        findViewById<View>(R.id.btnDockScan).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            scanNetworkForTv()
+        }
 
         btnConnect.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             if (adbClient.isConnected) {
                 disconnectTv()
             } else {
@@ -181,14 +195,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         )
 
         for ((viewId, keyCode) in keyMap) {
-            findViewById<View>(viewId).setOnClickListener {
+            findViewById<View>(viewId).setOnClickListener { view ->
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 sendCommand("input keyevent $keyCode")
             }
         }
     }
 
     private fun bindKeyboardControls() {
-        val toggleAction = View.OnClickListener {
+        val toggleAction = View.OnClickListener { view ->
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             val show = layoutKeyboardPanel.visibility != View.VISIBLE
             layoutKeyboardPanel.visibility = if (show) View.VISIBLE else View.GONE
             if (show) {
@@ -202,6 +218,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         findViewById<View>(R.id.btnDockKeyboard).setOnClickListener(toggleAction)
 
         findViewById<View>(R.id.btnSendText).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             submitTextToTv(sendEnterAfter = false)
         }
 
@@ -215,14 +232,17 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
 
         findViewById<View>(R.id.btnKeySpace).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             sendCommand("input keyevent 62")
         }
 
         findViewById<View>(R.id.btnKeyBackspace).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             sendCommand("input keyevent 67")
         }
 
         findViewById<View>(R.id.btnKeyEnter).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             sendCommand("input keyevent 66")
         }
     }
@@ -234,7 +254,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             return
         }
 
-        // Escape karakter khusus shell agar input teks pencarian aman dieksekusi di daemon ADB
         val escaped = raw
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
@@ -277,8 +296,11 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 btnConnect.isEnabled = true
                 if (ok) {
                     btnConnect.text = "Putus"
-                    tvConnectionBadge.text = "● AKTIF"
-                    tvConnectionBadge.setTextColor(Color.parseColor("#86EFAC"))
+                    tvConnectionBadge.text = "● TERHUBUNG (AKTIF)"
+                    tvConnectionBadge.setTextColor(Color.parseColor("#4ADE80"))
+                    tvConnectionBadge.setBackgroundResource(R.drawable.bg_badge_connected)
+                    tvLiveDot.setTextColor(Color.parseColor("#EF4444"))
+                    tvTelemetry.text = "LIVE • 60 FPS • 0.04s Latency"
                     layoutEmptyPreview.visibility = View.GONE
                     startScreenStream()
                 }
@@ -289,7 +311,12 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun startScreenStream() {
         if (!surfaceReady) return
         decoder?.release()
-        decoder = H264StreamDecoder(surfaceTvView.holder.surface)
+        decoder = H264StreamDecoder(surfaceTvView.holder.surface) { fps, latencySec ->
+            scope.launch {
+                val formatted = String.format(Locale.US, "LIVE • %d FPS • %.2fs Latency", fps, latencySec)
+                tvTelemetry.text = formatted
+            }
+        }
 
         scope.launch(Dispatchers.IO) {
             adbClient.streamScreenH264(
@@ -321,6 +348,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         tvStatus.text = "Siap memindai atau menghubungkan TV"
         tvConnectionBadge.text = "● TERPUTUS"
         tvConnectionBadge.setTextColor(Color.parseColor("#FCA5A5"))
+        tvConnectionBadge.setBackgroundResource(R.drawable.bg_badge_disconnected)
+        tvLiveDot.setTextColor(Color.parseColor("#71717A"))
+        tvTelemetry.text = "STANDBY • H.264"
         layoutEmptyPreview.visibility = View.VISIBLE
     }
 

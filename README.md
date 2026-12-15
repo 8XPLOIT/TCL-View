@@ -1,14 +1,14 @@
-# TCL View (`com.tclview.nemo`)
+# TCL View v1.3.0 (`com.tclview.nemo`)
 
-Aplikasi remote view real-time dan remote control modern bertema Merah-Hitam khas TCL untuk **TCL Google TV V5C** melalui open port jaringan lokal (ADB TCP/IP port `5555`).
+Aplikasi remote view real-time ultra-rendah latensi dan remote control premium bertema Merah-Hitam untuk **TCL Google TV V5C** melalui jaringan Wi-Fi lokal (ADB TCP/IP port `5555`).
 
-## Pembaruan v1.2.0
-- **Ikon Aplikasi Kustom (`TCL`)**: Ikon peluncur berlatar gradien merah khas TCL dengan tipografi tebal **TCL** (mendukung Adaptive Icon Android 8+ serta ikon standar semua densitas layar).
-- **Antarmuka Modern Merah & Hitam**: Header gradien merah-hitam dengan kartu pratinjau layar TV real-time, bilah koneksi bergaya pill, kartu 2x2 kontrol cepat, D-Pad terpusat dengan tombol OK merah, serta dok navigasi mengambang di bagian bawah.
-- **Auto-Scan IP TV, Touch Gesture & Keyboard**: Deteksi otomatis IP TV di jaringan Wi-Fi, dukungan tap dan swipe langsung di pratinjau layar TV, serta panel keyboard virtual.
-
-## Cara Instalasi & Penggunaan
-1. Build proyek melalui GitHub Actions (`Build TCL View APK`) dan unduh file **TCL-View-v1.2-red-black-debug**.
-2. Ekstrak file APK dan instal pada **ponsel Android** Anda (bukan di TV).
-3. Pastikan **Debugging USB** sudah aktif di **TCL Google TV V5C** dan kedua perangkat berada di jaringan Wi-Fi yang sama.
-4. Buka **TCL View** di ponsel Anda, ketuk **Scan**, lalu setujui izin debugging di layar TV.
+## Pembaruan v1.3.0
+- **Logo Aplikasi Resmi TCL**: Menggunakan ikon lingkaran merah TCL beresolusi tinggi sebagai ikon aplikasi (`ic_launcher` & `ic_launcher_round` semua densitas + Adaptive Icon v26) serta emblem utama di bilah atas aplikasi.
+- **Tata Letak Utama Premium**:
+  - **Screen Mirroring Real-Time** di bagian atas lengkap dengan indikator telemetri langsung (`LIVE • FPS • Latency`).
+  - **NAVIGASI & AUDIO** dipindahkan tepat di bawah bilah koneksi, menampilkan D-Pad lingkaran konsentris beraksen cahaya merah lembut dengan tombol **OK** glossy di tengah dan tombol **VOL − / MUTE / VOL +**.
+  - **KONTROL CEPAT** berada tepat di bawah Navigasi & Audio dengan tata letak 2x2 bergaya kartu premium (**Daya TV**, **Sumber**, **Setelan**, **Keyboard**).
+  - **Bilah Navigasi Bawah 4-Tab** (**Home**, **Kembali**, **Keyboard**, **Scan**) dilengkapi umpan balik getar (haptic feedback).
+- **Screen Mirroring Lebih Real-Time (`1024x576` Low-Latency)**:
+  - Konfigurasi `MediaCodec` mode latensi rendah (`KEY_LOW_LATENCY`, `KEY_OPERATING_RATE`, `KEY_PRIORITY = 0`) tanpa buffer penundaan B-frame.
+  - Multiplexer paket ADB non-blocking serta auto-restart aliran video mulus melewati batas 180 detik Android `screenrecord`.

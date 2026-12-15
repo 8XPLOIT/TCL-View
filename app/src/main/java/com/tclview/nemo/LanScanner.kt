@@ -13,11 +13,11 @@ import java.net.Socket
 
 object LanScanner {
 
-    suspend fun findOpenPortDevices(port: Int, timeoutMs: Int = 280): List<String> =
+    suspend fun findOpenPortDevices(port: Int, timeoutMs: Int = 260): List<String> =
         withContext(Dispatchers.IO) {
             val localIp = getLocalWifiIpv4() ?: return@withContext emptyList()
             val prefix = localIp.substringBeforeLast(".")
-            val semaphore = Semaphore(48)
+            val semaphore = Semaphore(56)
 
             (1..254).map { host ->
                 async {
