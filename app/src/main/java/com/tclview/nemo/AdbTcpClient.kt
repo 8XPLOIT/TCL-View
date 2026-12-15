@@ -118,7 +118,6 @@ class AdbTcpClient(private val context: Context) {
                         if (packet.arg1 == streamId && packet.payload.isNotEmpty()) {
                             onNalChunk(packet.payload)
                         }
-                        // Balas OKAY untuk semua stream termasuk shell perintah agar tabel channel daemon ADB tetap bersih
                         sendPacket(CMD_OKAY, packet.arg1, packet.arg0, ByteArray(0))
                     }
                     CMD_CLSE -> {

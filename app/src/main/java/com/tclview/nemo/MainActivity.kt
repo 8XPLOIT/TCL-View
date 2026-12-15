@@ -2,15 +2,18 @@ package com.tclview.nemo
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Color
+import android.graphics.Outline
 import android.os.Bundle
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -27,10 +30,13 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     private lateinit var etIpAddress: EditText
     private lateinit var etPort: EditText
-    private lateinit var btnScan: Button
-    private lateinit var btnConnect: Button
+    private lateinit var btnScan: TextView
+    private lateinit var btnConnect: TextView
     private lateinit var tvStatus: TextView
+    private lateinit var tvConnectionBadge: TextView
+    private lateinit var frameScreenContainer: FrameLayout
     private lateinit var surfaceTvView: SurfaceView
+    private lateinit var layoutEmptyPreview: LinearLayout
     private lateinit var layoutKeyboardPanel: LinearLayout
     private lateinit var etRemoteText: EditText
 
@@ -57,9 +63,21 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         btnScan = findViewById(R.id.btnScan)
         btnConnect = findViewById(R.id.btnConnect)
         tvStatus = findViewById(R.id.tvStatus)
+        tvConnectionBadge = findViewById(R.id.tvConnectionBadge)
+        frameScreenContainer = findViewById(R.id.frameScreenContainer)
         surfaceTvView = findViewById(R.id.surfaceTvView)
+        layoutEmptyPreview = findViewById(R.id.layoutEmptyPreview)
         layoutKeyboardPanel = findViewById(R.id.layoutKeyboardPanel)
         etRemoteText = findViewById(R.id.etRemoteText)
+
+        // Klip pratinjau layar TV agar sudutnya melengkung rapi mengikuti kartu
+        frameScreenContainer.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                val radiusPx = 16f * resources.displayMetrics.density
+                outline.setRoundRect(0, 0, view.width, view.height, radiusPx)
+            }
+        }
+        frameScreenContainer.clipToOutline = true
 
         val prefs = getSharedPreferences("tcl_view_prefs", MODE_PRIVATE)
         etIpAddress.setText(prefs.getString("last_ip", ""))
@@ -97,9 +115,8 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             true
         }
 
-        btnScan.setOnClickListener {
-            scanNetworkForTv()
-        }
+        btnScan.setOnClickListener { scanNetworkForTv() }
+        findViewById<View>(R.id.btnDockScan).setOnClickListener { scanNetworkForTv() }
 
         btnConnect.setOnClickListener {
             if (adbClient.isConnected) {
@@ -116,7 +133,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun scanNetworkForTv() {
         val port = etPort.text.toString().trim().toIntOrNull() ?: 5555
         btnScan.isEnabled = false
-        tvStatus.text = "Status: Memindai jaringan Wi-Fi (port $port)..."
+        tvStatus.text = "Memindai Wi-Fi untuk port $port..."
 
         scope.launch {
             val foundIps = LanScanner.findOpenPortDevices(port)
@@ -124,16 +141,16 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
             when {
                 foundIps.isEmpty() -> {
-                    tvStatus.text = "Status: Tidak ditemukan TV dengan port $port terbuka"
+                    tvStatus.text = "Tidak ditemukan TV pada port $port"
                 }
                 foundIps.size == 1 -> {
                     val ip = foundIps.first()
                     etIpAddress.setText(ip)
-                    tvStatus.text = "Status: TCL TV ditemukan di $ip"
+                    tvStatus.text = "TCL TV terdeteksi di $ip"
                     connectToTv()
                 }
                 else -> {
-                    tvStatus.text = "Status: Ditemukan ${foundIps.size} perangkat"
+                    tvStatus.text = "Ditemukan ${foundIps.size} perangkat"
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Pilih IP TCL Google TV")
                         .setItems(foundIps.toTypedArray()) { _, which ->
@@ -164,14 +181,14 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         )
 
         for ((viewId, keyCode) in keyMap) {
-            findViewById<Button>(viewId).setOnClickListener {
+            findViewById<View>(viewId).setOnClickListener {
                 sendCommand("input keyevent $keyCode")
             }
         }
     }
 
     private fun bindKeyboardControls() {
-        findViewById<Button>(R.id.btnToggleKeyboard).setOnClickListener {
+        val toggleAction = View.OnClickListener {
             val show = layoutKeyboardPanel.visibility != View.VISIBLE
             layoutKeyboardPanel.visibility = if (show) View.VISIBLE else View.GONE
             if (show) {
@@ -181,7 +198,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
         }
 
-        findViewById<Button>(R.id.btnSendText).setOnClickListener {
+        findViewById<View>(R.id.btnToggleKeyboard).setOnClickListener(toggleAction)
+        findViewById<View>(R.id.btnDockKeyboard).setOnClickListener(toggleAction)
+
+        findViewById<View>(R.id.btnSendText).setOnClickListener {
             submitTextToTv(sendEnterAfter = false)
         }
 
@@ -194,15 +214,15 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
         }
 
-        findViewById<Button>(R.id.btnKeySpace).setOnClickListener {
+        findViewById<View>(R.id.btnKeySpace).setOnClickListener {
             sendCommand("input keyevent 62")
         }
 
-        findViewById<Button>(R.id.btnKeyBackspace).setOnClickListener {
+        findViewById<View>(R.id.btnKeyBackspace).setOnClickListener {
             sendCommand("input keyevent 67")
         }
 
-        findViewById<Button>(R.id.btnKeyEnter).setOnClickListener {
+        findViewById<View>(R.id.btnKeyEnter).setOnClickListener {
             sendCommand("input keyevent 66")
         }
     }
@@ -236,7 +256,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val ip = etIpAddress.text.toString().trim()
         val port = etPort.text.toString().trim().toIntOrNull() ?: 5555
         if (ip.isEmpty()) {
-            tvStatus.text = "Status: Masukkan IP atau tekan tombol Scan"
+            tvStatus.text = "Masukkan IP atau tekan Scan"
             return
         }
 
@@ -246,17 +266,20 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             .apply()
 
         btnConnect.isEnabled = false
-        tvStatus.text = "Status: Menghubungkan ke $ip:$port..."
+        tvStatus.text = "Menghubungkan ke $ip:$port..."
 
         streamJob = scope.launch(Dispatchers.IO) {
             val ok = adbClient.connect(ip, port) { msg ->
-                scope.launch { tvStatus.text = "Status: $msg" }
+                scope.launch { tvStatus.text = msg }
             }
 
             withContext(Dispatchers.Main) {
                 btnConnect.isEnabled = true
                 if (ok) {
                     btnConnect.text = "Putus"
+                    tvConnectionBadge.text = "● AKTIF"
+                    tvConnectionBadge.setTextColor(Color.parseColor("#86EFAC"))
+                    layoutEmptyPreview.visibility = View.GONE
                     startScreenStream()
                 }
             }
@@ -275,7 +298,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 },
                 onError = { err ->
                     scope.launch {
-                        tvStatus.text = "Status: $err"
+                        tvStatus.text = err
                         disconnectTv()
                     }
                 }
@@ -295,7 +318,10 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         decoder?.release()
         decoder = null
         btnConnect.text = "Hubungkan"
-        tvStatus.text = "Status: Terputus"
+        tvStatus.text = "Siap memindai atau menghubungkan TV"
+        tvConnectionBadge.text = "● TERPUTUS"
+        tvConnectionBadge.setTextColor(Color.parseColor("#FCA5A5"))
+        layoutEmptyPreview.visibility = View.VISIBLE
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
