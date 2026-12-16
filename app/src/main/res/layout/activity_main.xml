@@ -366,23 +366,24 @@
                     android:layout_width="match_parent"
                     android:layout_height="226dp">
 
-                    <TextView
+                    <FrameLayout
                         android:id="@+id/btnLaunchPs3"
-                        android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
                         android:layout_gravity="top|start"
                         android:background="@drawable/bg_ps3_corner_btn"
                         android:clickable="true"
+                        android:contentDescription="PlayStation"
                         android:elevation="3dp"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:letterSpacing="0.06"
-                        android:minWidth="56dp"
-                        android:paddingHorizontal="14dp"
-                        android:text="PS3"
-                        android:textColor="#FFFFFF"
-                        android:textSize="12.5sp"
-                        android:textStyle="bold" />
+                        android:focusable="true">
+
+                        <ImageView
+                            android:layout_width="21dp"
+                            android:layout_height="21dp"
+                            android:layout_gravity="center"
+                            android:contentDescription="PlayStation"
+                            android:src="@drawable/ic_playstation" />
+                    </FrameLayout>
 
                     <FrameLayout
                         android:id="@+id/btnVoiceAssistant"
