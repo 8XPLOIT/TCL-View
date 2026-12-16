@@ -2,7 +2,7 @@ package com.tclview.nemo
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -22,27 +22,36 @@ object LanScanner {
         val openHosts: List<String>
     )
 
-    suspend fun scanOpenPortDevices(
+    suspend fun findOpenPortDevices(
         context: Context,
         port: Int,
-        timeoutMs: Int = 600
+        fallbackIp: String = "",
+        timeoutMs: Int = 340
     ): ScanOutcome = withContext(Dispatchers.IO) {
-        val localIp = getLocalWifiIpv4(context)
+        val detectedIp = getLocalWifiIpv4(context)
+        val fallbackPrefix = extractPrefixFromIp(fallbackIp)
+        val prefix = detectedIp?.substringBeforeLast(".") ?: fallbackPrefix
             ?: return@withContext ScanOutcome(null, null, emptyList())
-        val prefix = localIp.substringBeforeLast(".")
-        val semaphore = Semaphore(32)
 
+        val semaphore = Semaphore(56)
         val openHosts = (1..254).map { host ->
             async {
                 val candidateIp = "$prefix.$host"
-                if (candidateIp == localIp) return@async null
+                if (candidateIp == detectedIp) return@async null
                 semaphore.withPermit {
                     if (isPortOpen(candidateIp, port, timeoutMs)) candidateIp else null
                 }
             }
         }.awaitAll().filterNotNull()
 
-        ScanOutcome(prefix, localIp, openHosts)
+        ScanOutcome(prefix, detectedIp, openHosts)
+    }
+
+    private fun extractPrefixFromIp(rawIp: String): String? {
+        val parts = rawIp.trim().split(".")
+        if (parts.size != 4) return null
+        if (parts.any { it.toIntOrNull() !in 0..255 }) return null
+        return "${parts[0]}.${parts[1]}.${parts[2]}"
     }
 
     private fun isPortOpen(ip: String, port: Int, timeoutMs: Int): Boolean {
@@ -57,56 +66,66 @@ object LanScanner {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun getLocalWifiIpv4(context: Context): String? {
-        // Query ConnectivityManager first so cellular CGNAT (10.x.x.x) never shadows Wi-Fi LAN
+        // Primary: NetworkInterface iteration (proven reliable across HyperOS/MIUI/Android)
         try {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            if (cm != null) {
-                for (network in cm.allNetworks) {
-                    val caps = cm.getNetworkCapabilities(network) ?: continue
-                    val isLan = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-                    if (!isLan) continue
-
-                    val linkProps = cm.getLinkProperties(network) ?: continue
-                    for (linkAddr in linkProps.linkAddresses) {
-                        val addr = linkAddr.address
-                        if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
-                            return addr.hostAddress
-                        }
-                    }
-                }
-            }
-        } catch (_: Exception) {
-        }
-
-        return try {
             val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            val prioritized = interfaces.sortedBy { intf ->
-                val name = intf.name.lowercase()
+            val sorted = interfaces.sortedBy { intf ->
+                val n = intf.name.lowercase()
                 when {
-                    name.startsWith("wlan") -> 0
-                    name.startsWith("eth") -> 1
-                    name.startsWith("ap") || name.startsWith("softap") -> 2
-                    name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun") -> 9
-                    else -> 5
+                    n.startsWith("wlan") -> 0
+                    n.startsWith("eth") -> 1
+                    n.startsWith("ap") || n.startsWith("swlan") -> 2
+                    n.startsWith("rmnet") || n.startsWith("ccmni") || n.startsWith("tun") -> 9
+                    else -> 4
                 }
             }
-            for (intf in prioritized) {
+            for (intf in sorted) {
                 if (!intf.isUp || intf.isLoopback) continue
-                val name = intf.name.lowercase()
-                if (name.startsWith("rmnet") || name.startsWith("ccmni") || name.startsWith("tun")) {
-                    continue
-                }
                 for (addr in intf.inetAddresses) {
                     if (!addr.isLoopbackAddress && addr is Inet4Address && addr.isSiteLocalAddress) {
                         return addr.hostAddress
                     }
                 }
             }
-            null
+            for (intf in sorted) {
+                if (!intf.isUp || intf.isLoopback) continue
+                for (addr in intf.inetAddresses) {
+                    if (!addr.isLoopbackAddress && addr is Inet4Address) {
+                        return addr.hostAddress
+                    }
+                }
+            }
         } catch (_: Exception) {
-            null
         }
+
+        // Fallback 1: WifiManager connectionInfo IPv4
+        try {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val ipInt = wm?.connectionInfo?.ipAddress ?: 0
+            if (ipInt != 0) {
+                return "${ipInt and 0xff}.${ipInt shr 8 and 0xff}.${ipInt shr 16 and 0xff}.${ipInt shr 24 and 0xff}"
+            }
+        } catch (_: Exception) {
+        }
+
+        // Fallback 2: Active network LinkProperties
+        try {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val activeNet = cm?.activeNetwork
+            val linkProps = if (activeNet != null) cm.getLinkProperties(activeNet) else null
+            if (linkProps != null) {
+                for (linkAddr in linkProps.linkAddresses) {
+                    val addr = linkAddr.address
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        return addr.hostAddress
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        return null
     }
 }

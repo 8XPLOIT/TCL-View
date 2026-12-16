@@ -123,7 +123,6 @@ class AdbTcpClient(private val context: Context) {
                             channels.remove(localId)?.onClose()
                         }
                         CMD_OKAY -> {
-                            // Channel acknowledgment
                         }
                     }
                 }
@@ -150,20 +149,25 @@ class AdbTcpClient(private val context: Context) {
         sendPacket(CMD_OPEN, localId, 0, dest)
     }
 
+    fun executeShellCommandWithOutput(command: String, timeoutSec: Long = 3): String {
+        val raw = runBufferedService("shell:$command", timeoutSec) ?: return ""
+        return raw.toString(Charsets.UTF_8)
+    }
+
     fun captureScreenPng(): ByteArray? {
         if (!isConnected) return null
-        val execResult = runBufferedService("exec:screencap -p")
+        val execResult = runBufferedService("exec:screencap -p", 6)
         if (execResult != null && execResult.size > 16) {
             return execResult
         }
-        val shellResult = runBufferedService("shell:screencap -p")
+        val shellResult = runBufferedService("shell:screencap -p", 6)
         if (shellResult != null && shellResult.size > 16) {
             return shellResult
         }
         return null
     }
 
-    private fun runBufferedService(service: String): ByteArray? {
+    private fun runBufferedService(service: String, timeoutSec: Long = 6): ByteArray? {
         if (!isConnected) return null
         val localId = localIdGenerator.getAndIncrement()
         val buffer = ByteArrayOutputStream()
@@ -182,7 +186,7 @@ class AdbTcpClient(private val context: Context) {
         }
 
         sendPacket(CMD_OPEN, localId, 0, "$service\u0000".toByteArray(Charsets.UTF_8))
-        latch.await(6, TimeUnit.SECONDS)
+        latch.await(timeoutSec, TimeUnit.SECONDS)
         channels.remove(localId)
 
         return synchronized(buffer) {

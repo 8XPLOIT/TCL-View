@@ -2,9 +2,11 @@ package com.tclview.nemo
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.Dialog
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -17,6 +19,9 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.PixelCopy
@@ -34,6 +39,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
@@ -45,6 +51,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -55,6 +62,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     companion object {
         private const val REQ_WRITE_STORAGE = 1001
+        private const val REQ_RECORD_AUDIO = 1002
         private const val PS3_TIMER_PACKAGE = "com.ps3timertv.nemo"
     }
 
@@ -76,6 +84,21 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private var decoder: H264StreamDecoder? = null
     private var surfaceReady = false
     private var pendingSaveBitmap: Bitmap? = null
+
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var voiceDialog: Dialog? = null
+    private var voiceForceTypeMode = false
+
+    private val speechFallbackLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                val spoken = matches?.firstOrNull()?.trim().orEmpty()
+                if (spoken.isNotEmpty()) {
+                    applyVoiceToTv(spoken, voiceForceTypeMode)
+                }
+            }
+        }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var streamJob: Job? = null
@@ -171,12 +194,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
         findViewById<View>(R.id.btnVoiceAssistant).setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            if (!adbClient.isConnected) {
-                tvStatus.text = "Hubungkan TV terlebih dahulu untuk Voice Assistant"
-                return@setOnClickListener
-            }
-            tvStatus.text = "Voice Assistant TV diaktifkan"
-            sendCommand("input keyevent 219")
+            startPhoneVoiceAssistant()
         }
 
         findViewById<View>(R.id.btnDockScreenshot).setOnClickListener {
@@ -188,24 +206,379 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         bindKeyboardControls()
     }
 
+    private fun startPhoneVoiceAssistant() {
+        if (!adbClient.isConnected) {
+            tvStatus.text = "Hubungkan TV terlebih dahulu untuk Voice Assistant"
+            Toast.makeText(this, "Hubungkan ke TV terlebih dahulu", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.RECORD_AUDIO),
+                REQ_RECORD_AUDIO
+            )
+            return
+        }
+
+        openVoiceAssistantDialog()
+    }
+
+    private fun openVoiceAssistantDialog() {
+        voiceDialog?.dismiss()
+        stopSpeechRecognizer()
+
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val view = layoutInflater.inflate(R.layout.dialog_voice_assistant, null)
+        dialog.setContentView(view)
+        dialog.setCancelable(true)
+
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(
+                (resources.displayMetrics.widthPixels * 0.90).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val tvSubtitle = view.findViewById<TextView>(R.id.tvVoiceSubtitle)
+        val tvTranscript = view.findViewById<TextView>(R.id.tvVoiceTranscript)
+        val viewPulse = view.findViewById<View>(R.id.viewVoicePulse)
+        val btnAuto = view.findViewById<TextView>(R.id.btnVoiceModeAuto)
+        val btnType = view.findViewById<TextView>(R.id.btnVoiceModeType)
+        val btnCancel = view.findViewById<TextView>(R.id.btnVoiceCancel)
+        val btnRetryOrSend = view.findViewById<TextView>(R.id.btnVoiceRetryOrSend)
+
+        fun refreshModeButtons() {
+            if (!voiceForceTypeMode) {
+                btnAuto.setBackgroundResource(R.drawable.bg_pill_red)
+                btnAuto.setTextColor(Color.WHITE)
+                btnType.setBackgroundResource(R.drawable.bg_pill_dark)
+                btnType.setTextColor(Color.parseColor("#D4D4D8"))
+            } else {
+                btnType.setBackgroundResource(R.drawable.bg_pill_red)
+                btnType.setTextColor(Color.WHITE)
+                btnAuto.setBackgroundResource(R.drawable.bg_pill_dark)
+                btnAuto.setTextColor(Color.parseColor("#D4D4D8"))
+            }
+        }
+        refreshModeButtons()
+
+        btnAuto.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            voiceForceTypeMode = false
+            refreshModeButtons()
+        }
+
+        btnType.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            voiceForceTypeMode = true
+            refreshModeButtons()
+        }
+
+        btnCancel.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            dialog.dismiss()
+        }
+
+        dialog.setOnDismissListener {
+            stopSpeechRecognizer()
+            voiceDialog = null
+        }
+
+        voiceDialog = dialog
+        dialog.show()
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            dialog.dismiss()
+            launchSystemSpeechFallback()
+            return
+        }
+
+        fun beginListening() {
+            stopSpeechRecognizer()
+            tvSubtitle.text = "Mikrofon ponsel aktif — silakan bicara..."
+            tvTranscript.text = "Mendengarkan..."
+            btnRetryOrSend.text = "Ulangi Mic"
+
+            val recognizer = SpeechRecognizer.createSpeechRecognizer(this)
+            speechRecognizer = recognizer
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            }
+
+            recognizer.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    tvSubtitle.text = "Mikrofon siap — ucapkan perintah atau pencarian"
+                }
+
+                override fun onBeginningOfSpeech() {
+                    tvSubtitle.text = "Merekam suara Anda..."
+                }
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    val normalized = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
+                    val scale = 0.88f + normalized * 0.34f
+                    viewPulse.scaleX = scale
+                    viewPulse.scaleY = scale
+                }
+
+                override fun onBufferReceived(buffer: ByteArray?) {}
+
+                override fun onEndOfSpeech() {
+                    tvSubtitle.text = "Memproses suara..."
+                    viewPulse.scaleX = 1.0f
+                    viewPulse.scaleY = 1.0f
+                }
+
+                override fun onError(error: Int) {
+                    viewPulse.scaleX = 1.0f
+                    viewPulse.scaleY = 1.0f
+                    val msg = when (error) {
+                        SpeechRecognizer.ERROR_NO_MATCH -> "Suara tidak dikenali, coba bicara lebih jelas"
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Tidak ada suara terdeteksi dari mikrofon"
+                        SpeechRecognizer.ERROR_AUDIO -> "Gagal mengakses audio mikrofon"
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Izin mikrofon diperlukan"
+                        else -> "Gangguan mikrofon ($error), tekan Ulangi Mic"
+                    }
+                    tvSubtitle.text = msg
+                    tvTranscript.text = "Tekan Ulangi Mic untuk mencoba lagi"
+                }
+
+                override fun onResults(results: Bundle?) {
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val spoken = matches?.firstOrNull()?.trim().orEmpty()
+                    if (spoken.isNotEmpty()) {
+                        tvTranscript.text = "\"$spoken\""
+                        tvSubtitle.text = "Menerapkan suara ke TCL TV..."
+                        applyVoiceToTv(spoken, voiceForceTypeMode)
+                        Handler(Looper.getMainLooper()).postDelayed({
+                            if (dialog.isShowing) {
+                                dialog.dismiss()
+                            }
+                        }, 550L)
+                    } else {
+                        tvSubtitle.text = "Suara kosong, tekan Ulangi Mic"
+                    }
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                        .orEmpty()
+                    if (partial.isNotEmpty()) {
+                        tvTranscript.text = "\"$partial\""
+                    }
+                }
+
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+
+            try {
+                recognizer.startListening(intent)
+            } catch (_: Exception) {
+                dialog.dismiss()
+                launchSystemSpeechFallback()
+            }
+        }
+
+        btnRetryOrSend.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            beginListening()
+        }
+
+        view.findViewById<View>(R.id.btnVoiceOrb).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            beginListening()
+        }
+
+        beginListening()
+    }
+
+    private fun launchSystemSpeechFallback() {
+        try {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID")
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Bicara untuk kontrol / cari di TV")
+            }
+            speechFallbackLauncher.launch(intent)
+        } catch (_: Exception) {
+            Toast.makeText(
+                this,
+                "Layanan pengenalan suara tidak tersedia di ponsel ini",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun stopSpeechRecognizer() {
+        try {
+            speechRecognizer?.stopListening()
+            speechRecognizer?.cancel()
+            speechRecognizer?.destroy()
+        } catch (_: Exception) {
+        }
+        speechRecognizer = null
+    }
+
+    private fun applyVoiceToTv(spokenRaw: String, forceTypeMode: Boolean) {
+        val lower = spokenRaw.lowercase(Locale.ROOT).trim()
+        tvStatus.text = "Suara TV: \"$spokenRaw\""
+
+        if (forceTypeMode || lower.startsWith("ketik ")) {
+            val textToType = if (lower.startsWith("ketik ")) {
+                spokenRaw.substring(6).trim()
+            } else {
+                spokenRaw
+            }
+            if (textToType.isNotEmpty()) {
+                val escaped = escapeShellInputText(textToType)
+                sendCommand("input text \"$escaped\" && input keyevent 66")
+                Toast.makeText(this, "Diketik ke TV: $textToType", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+
+        when {
+            lower == "home" || lower == "beranda" || lower == "menu utama" -> {
+                sendCommand("input keyevent 3")
+                return
+            }
+            lower == "kembali" || lower == "back" -> {
+                sendCommand("input keyevent 4")
+                return
+            }
+            lower.contains("volume naik") || lower.contains("besarkan volume") ||
+                lower.contains("naikkan volume") || lower == "volume up" -> {
+                sendCommand("input keyevent 24 && input keyevent 24 && input keyevent 24")
+                return
+            }
+            lower.contains("volume turun") || lower.contains("kecilkan volume") ||
+                lower.contains("turunkan volume") || lower == "volume down" -> {
+                sendCommand("input keyevent 25 && input keyevent 25 && input keyevent 25")
+                return
+            }
+            lower == "mute" || lower.contains("bisukan") || lower.contains("senyap") -> {
+                sendCommand("input keyevent 164")
+                return
+            }
+            lower.contains("matikan tv") || lower.contains("matikan layar") || lower == "power" -> {
+                sendCommand("input keyevent 26")
+                return
+            }
+            lower == "setelan" || lower == "pengaturan" || lower == "settings" -> {
+                sendCommand("input keyevent 176")
+                return
+            }
+            lower.contains("buka ps3") || lower == "ps3" || lower.contains("ps3 timer") -> {
+                launchTvPackage(PS3_TIMER_PACKAGE, "PS3 Timer TV")
+                return
+            }
+            lower == "buka youtube" || lower == "youtube" -> {
+                launchTvPackage("com.google.android.youtube.tv", "YouTube TV")
+                return
+            }
+            lower == "buka netflix" || lower == "netflix" -> {
+                launchTvPackage("com.netflix.ninja", "Netflix")
+                return
+            }
+            lower.endsWith(" di youtube") -> {
+                val query = spokenRaw
+                    .replace(Regex("(?i)^(cari|putar|tonton|buka)\\s+"), "")
+                    .replace(Regex("(?i)\\s+di\\s+youtube$"), "")
+                    .trim()
+                if (query.isNotEmpty()) {
+                    val encoded = URLEncoder.encode(query, "UTF-8")
+                    sendCommand(
+                        "am start -a android.intent.action.VIEW -d \"https://www.youtube.com/results?search_query=$encoded\" com.google.android.youtube.tv"
+                    )
+                    Toast.makeText(this, "Mencari \"$query\" di YouTube TV", Toast.LENGTH_SHORT).show()
+                    return
+                }
+            }
+        }
+
+        // Apply spoken phrase to active TV text input if keyboard/search field is focused,
+        // otherwise launch Google TV Assistant / global search with the spoken query.
+        scope.launch(Dispatchers.IO) {
+            val imeState = adbClient.executeShellCommandWithOutput("dumpsys input_method", 2)
+            val inputActive = imeState.contains("mInputShown=true") ||
+                imeState.contains("mServedInputConnectionWrapper") && !imeState.contains("mServedInputConnectionWrapper=null")
+
+            val cleanQuery = spokenRaw.replace(Regex("(?i)^(cari|search|google)\\s+"), "").trim()
+                .ifEmpty { spokenRaw }
+
+            if (inputActive) {
+                val escapedInput = escapeShellInputText(cleanQuery)
+                adbClient.executeShellCommand("input text \"$escapedInput\" && input keyevent 66")
+            } else {
+                val escapedArg = cleanQuery.replace("\\", "\\\\").replace("\"", "\\\"")
+                val searchCmd =
+                    "am start -a android.intent.action.WEB_SEARCH --es query \"$escapedArg\" 2>/dev/null || " +
+                        "am start -a android.intent.action.SEARCH --es query \"$escapedArg\" 2>/dev/null || " +
+                        "am start -a android.intent.action.ASSIST --es query \"$escapedArg\""
+                adbClient.executeShellCommand(searchCmd)
+            }
+
+            withContext(Dispatchers.Main) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Suara diterapkan ke TV: \"$cleanQuery\"",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    private fun escapeShellInputText(raw: String): String {
+        return raw
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("$", "\\$")
+            .replace("`", "\\`")
+            .replace(" ", "%s")
+    }
+
     private fun scanNetworkForTv() {
         val port = etPort.text.toString().trim().toIntOrNull() ?: 5555
+        val fallbackIp = etIpAddress.text.toString().trim()
         btnScan.isEnabled = false
         btnScan.text = "Scanning..."
-        tvStatus.text = "Memindai jaringan Wi-Fi untuk port $port..."
+        tvStatus.text = "Memindai jaringan lokal untuk port $port..."
 
         scope.launch {
-            val outcome = LanScanner.scanOpenPortDevices(this@MainActivity, port)
+            val outcome = LanScanner.findOpenPortDevices(
+                context = this@MainActivity,
+                port = port,
+                fallbackIp = fallbackIp
+            )
             btnScan.isEnabled = true
             btnScan.text = "Scan"
 
-            if (outcome.localIp == null || outcome.subnetPrefix == null) {
-                tvStatus.text = "Wi-Fi tidak terdeteksi. Hubungkan HP ke Wi-Fi TV."
-                AlertDialog.Builder(this@MainActivity)
-                    .setTitle("Wi-Fi Tidak Aktif")
-                    .setMessage("Pastikan ponsel Anda terhubung ke jaringan Wi-Fi lokal yang sama dengan TCL Google TV sebelum memindai port $port.")
-                    .setPositiveButton("OK", null)
-                    .show()
+            if (outcome.subnetPrefix == null) {
+                tvStatus.text = "Subnet jaringan tidak terdeteksi, masukkan IP TV manual"
+                Toast.makeText(
+                    this@MainActivity,
+                    "Tidak dapat mendeteksi subnet lokal, isi IP TV secara manual",
+                    Toast.LENGTH_SHORT
+                ).show()
                 return@launch
             }
 
@@ -214,7 +587,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                 tvStatus.text = "Tidak ada open port $port di ${outcome.subnetPrefix}.0/24"
                 AlertDialog.Builder(this@MainActivity)
                     .setTitle("Hasil Scan Port $port")
-                    .setMessage("Pemindaian pada jaringan ${outcome.subnetPrefix}.1 - ${outcome.subnetPrefix}.254 selesai.\n\nStatus: Tidak ditemukan perangkat dengan port $port terbuka.\n\nPastikan opsi Debugging USB (ADB) di TCL Google TV sudah aktif.")
+                    .setMessage("Pemindaian jaringan ${outcome.subnetPrefix}.1 - ${outcome.subnetPrefix}.254 selesai.\n\nStatus: Tidak ditemukan perangkat dengan port $port terbuka.\n\nPastikan Debugging USB (ADB) di TCL Google TV aktif.")
                     .setPositiveButton("Tutup", null)
                     .show()
             } else {
@@ -385,15 +758,28 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_WRITE_STORAGE) {
-            val bmp = pendingSaveBitmap
-            pendingSaveBitmap = null
-            if (bmp != null) {
+        when (requestCode) {
+            REQ_WRITE_STORAGE -> {
+                val bmp = pendingSaveBitmap
+                pendingSaveBitmap = null
+                if (bmp != null) {
+                    if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                        saveBitmapToGallery(bmp)
+                    } else {
+                        bmp.recycle()
+                        Toast.makeText(this, "Izin penyimpanan ditolak", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            REQ_RECORD_AUDIO -> {
                 if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                    saveBitmapToGallery(bmp)
+                    openVoiceAssistantDialog()
                 } else {
-                    bmp.recycle()
-                    Toast.makeText(this, "Izin penyimpanan ditolak", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this,
+                        "Izin mikrofon diperlukan untuk Voice Assistant",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         }
@@ -535,13 +921,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             return
         }
 
-        val escaped = raw
-            .replace("\\", "\\\\")
-            .replace("\"", "\\\"")
-            .replace("$", "\\$")
-            .replace("`", "\\`")
-            .replace(" ", "%s")
-
+        val escaped = escapeShellInputText(raw)
         val cmd = if (sendEnterAfter) {
             "input text \"$escaped\" && input keyevent 66"
         } else {
@@ -652,6 +1032,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         super.onDestroy()
+        stopSpeechRecognizer()
         disconnectTv()
     }
 }
