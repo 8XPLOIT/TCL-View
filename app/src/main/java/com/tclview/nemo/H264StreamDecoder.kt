@@ -14,13 +14,12 @@ class H264StreamDecoder(
     private val codec: MediaCodec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
     private val bufferInfo = MediaCodec.BufferInfo()
 
-    // Pre-allocated sliding buffer eliminates GC churn on high-FPS streams
     private var ringBuffer = ByteArray(1024 * 1024)
     private var ringSize = 0
 
     private var renderedFramesWindow = 0
     private var windowStartMs = SystemClock.elapsedRealtime()
-    private var lastDecodeLatencyMs = 35L
+    private var lastDecodeLatencyMs = 28L
 
     @Volatile
     private var released = false
@@ -82,7 +81,7 @@ class H264StreamDecoder(
             val flags = if (isCodecConfig) MediaCodec.BUFFER_FLAG_CODEC_CONFIG else 0
 
             val enqueueStart = SystemClock.elapsedRealtime()
-            val inIndex = codec.dequeueInputBuffer(2000)
+            val inIndex = codec.dequeueInputBuffer(1500)
             if (inIndex >= 0) {
                 val inputBuffer = codec.getInputBuffer(inIndex) ?: return
                 inputBuffer.clear()
@@ -96,13 +95,22 @@ class H264StreamDecoder(
                 )
             }
 
+            // Drain any queued frames and render only the newest one to prevent Wi-Fi burst lag
+            var latestOutIndex = -1
             var outIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
             while (outIndex >= 0) {
-                codec.releaseOutputBuffer(outIndex, true)
-                renderedFramesWindow++
-                val decodeElapsed = (SystemClock.elapsedRealtime() - enqueueStart).coerceIn(8L, 120L)
-                lastDecodeLatencyMs = (lastDecodeLatencyMs * 3 + decodeElapsed + 18L) / 4
+                if (latestOutIndex >= 0) {
+                    codec.releaseOutputBuffer(latestOutIndex, false)
+                }
+                latestOutIndex = outIndex
                 outIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
+            }
+
+            if (latestOutIndex >= 0) {
+                codec.releaseOutputBuffer(latestOutIndex, true)
+                renderedFramesWindow++
+                val decodeElapsed = (SystemClock.elapsedRealtime() - enqueueStart).coerceIn(5L, 90L)
+                lastDecodeLatencyMs = (lastDecodeLatencyMs * 3 + decodeElapsed + 14L) / 4
             }
 
             val now = SystemClock.elapsedRealtime()

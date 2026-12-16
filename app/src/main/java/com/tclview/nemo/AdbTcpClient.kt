@@ -2,6 +2,7 @@ package com.tclview.nemo
 
 import android.content.Context
 import android.util.Base64
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
 import java.io.OutputStream
@@ -16,6 +17,7 @@ import java.security.KeyPairGenerator
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -49,19 +51,11 @@ class AdbTcpClient(private val context: Context) {
     private var output: OutputStream? = null
     private val localIdGenerator = AtomicInteger(1)
     private val writeLock = Any()
+    private val channels = ConcurrentHashMap<Int, ChannelHandler>()
 
     @Volatile
     var isConnected = false
         private set
-
-    @Volatile
-    private var activeVideoStreamId: Int = -1
-
-    @Volatile
-    private var videoChunkCallback: ((ByteArray) -> Unit)? = null
-
-    @Volatile
-    private var videoClosedLatch: CountDownLatch? = null
 
     fun connect(host: String, port: Int, onStatus: (String) -> Unit): Boolean {
         try {
@@ -115,21 +109,21 @@ class AdbTcpClient(private val context: Context) {
             try {
                 while (isConnected) {
                     val packet = readPacket() ?: break
+                    val localId = packet.arg1
+                    val remoteId = packet.arg0
                     when (packet.command) {
                         CMD_WRTE -> {
-                            sendPacket(CMD_OKAY, packet.arg1, packet.arg0, ByteArray(0))
-                            if (packet.arg1 == activeVideoStreamId && packet.payload.isNotEmpty()) {
-                                videoChunkCallback?.invoke(packet.payload)
+                            sendPacket(CMD_OKAY, localId, remoteId, ByteArray(0))
+                            if (packet.payload.isNotEmpty()) {
+                                channels[localId]?.onData(packet.payload)
                             }
                         }
                         CMD_CLSE -> {
-                            sendPacket(CMD_CLSE, packet.arg1, packet.arg0, ByteArray(0))
-                            if (packet.arg1 == activeVideoStreamId) {
-                                videoClosedLatch?.countDown()
-                            }
+                            sendPacket(CMD_CLSE, localId, remoteId, ByteArray(0))
+                            channels.remove(localId)?.onClose()
                         }
                         CMD_OKAY -> {
-                            // Channel ready acknowledgment
+                            // Channel acknowledgment
                         }
                     }
                 }
@@ -138,7 +132,9 @@ class AdbTcpClient(private val context: Context) {
                     close()
                 }
             } finally {
-                videoClosedLatch?.countDown()
+                val remaining = channels.values.toList()
+                channels.clear()
+                remaining.forEach { it.onClose() }
             }
         }
         readerThread.name = "AdbMuxReader"
@@ -154,38 +150,85 @@ class AdbTcpClient(private val context: Context) {
         sendPacket(CMD_OPEN, localId, 0, dest)
     }
 
+    fun captureScreenPng(): ByteArray? {
+        if (!isConnected) return null
+        val execResult = runBufferedService("exec:screencap -p")
+        if (execResult != null && execResult.size > 16) {
+            return execResult
+        }
+        val shellResult = runBufferedService("shell:screencap -p")
+        if (shellResult != null && shellResult.size > 16) {
+            return shellResult
+        }
+        return null
+    }
+
+    private fun runBufferedService(service: String): ByteArray? {
+        if (!isConnected) return null
+        val localId = localIdGenerator.getAndIncrement()
+        val buffer = ByteArrayOutputStream()
+        val latch = CountDownLatch(1)
+
+        channels[localId] = object : ChannelHandler {
+            override fun onData(bytes: ByteArray) {
+                synchronized(buffer) {
+                    buffer.write(bytes)
+                }
+            }
+
+            override fun onClose() {
+                latch.countDown()
+            }
+        }
+
+        sendPacket(CMD_OPEN, localId, 0, "$service\u0000".toByteArray(Charsets.UTF_8))
+        latch.await(6, TimeUnit.SECONDS)
+        channels.remove(localId)
+
+        return synchronized(buffer) {
+            buffer.toByteArray()
+        }
+    }
+
     fun streamScreenH264(onNalChunk: (ByteArray) -> Unit, onError: (String) -> Unit) {
         if (!isConnected) return
-        videoChunkCallback = onNalChunk
 
         try {
-            // Loop seamlessly restarts screenrecord when Android's 180-second ceiling completes
+            // Re-open screenrecord seamlessly after Android's 180-second ceiling
             while (isConnected) {
                 val streamId = localIdGenerator.getAndIncrement()
                 val latch = CountDownLatch(1)
-                activeVideoStreamId = streamId
-                videoClosedLatch = latch
+
+                channels[streamId] = object : ChannelHandler {
+                    override fun onData(bytes: ByteArray) {
+                        onNalChunk(bytes)
+                    }
+
+                    override fun onClose() {
+                        latch.countDown()
+                    }
+                }
 
                 val cmd =
-                    "shell:screenrecord --bit-rate 2500000 --size 1024x576 --time-limit 180 --output-format=h264 -\u0000"
+                    "shell:screenrecord --bit-rate 2200000 --size 1024x576 --time-limit 180 --output-format=h264 -\u0000"
                 sendPacket(CMD_OPEN, streamId, 0, cmd.toByteArray(Charsets.UTF_8))
 
                 latch.await(185, TimeUnit.SECONDS)
+                channels.remove(streamId)
                 if (!isConnected) break
             }
         } catch (e: Exception) {
             if (isConnected) {
                 onError("Aliran layar terputus: ${e.message}")
             }
-        } finally {
-            activeVideoStreamId = -1
-            videoChunkCallback = null
         }
     }
 
     fun close() {
         isConnected = false
-        videoClosedLatch?.countDown()
+        val remaining = channels.values.toList()
+        channels.clear()
+        remaining.forEach { it.onClose() }
         try {
             socket?.close()
         } catch (_: Exception) {
@@ -289,6 +332,11 @@ class AdbTcpClient(private val context: Context) {
         buf.putInt(pubKey.publicExponent.toInt())
         val base64Key = Base64.encodeToString(buf.array(), Base64.NO_WRAP)
         return "$base64Key nemo@tclview\u0000".toByteArray(Charsets.UTF_8)
+    }
+
+    private interface ChannelHandler {
+        fun onData(bytes: ByteArray)
+        fun onClose()
     }
 
     private data class AdbPacket(

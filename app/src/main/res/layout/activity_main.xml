@@ -19,7 +19,6 @@
             android:paddingHorizontal="14dp"
             android:paddingTop="12dp">
 
-            <!-- Top App Bar -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -70,7 +69,6 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Real-Time Screen Mirroring Hero Card -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -89,7 +87,6 @@
                         android:layout_width="match_parent"
                         android:layout_height="match_parent" />
 
-                    <!-- Live FPS & Latency Telemetry Pill -->
                     <LinearLayout
                         android:id="@+id/layoutTelemetryBadge"
                         android:layout_width="wrap_content"
@@ -119,7 +116,6 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
-                    <!-- Empty State Overlay -->
                     <LinearLayout
                         android:id="@+id/layoutEmptyPreview"
                         android:layout_width="match_parent"
@@ -154,7 +150,6 @@
                     </LinearLayout>
                 </FrameLayout>
 
-                <!-- Mirror Card Status Footer -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -184,7 +179,6 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Connection Bar -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="52dp"
@@ -263,7 +257,6 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Collapsible Virtual Keyboard Panel -->
             <LinearLayout
                 android:id="@+id/layoutKeyboardPanel"
                 android:layout_width="match_parent"
@@ -361,7 +354,6 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- SECTION 1 (TOP): NAVIGASI & AUDIO -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -370,131 +362,156 @@
                 android:orientation="vertical"
                 android:padding="14dp">
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:letterSpacing="0.08"
-                    android:text="NAVIGASI &amp; AUDIO"
-                    android:textColor="#9CA3AF"
-                    android:textSize="11.5sp"
-                    android:textStyle="bold" />
-
-                <!-- Circular Premium D-Pad with Subtle Red Ambient Glow -->
                 <FrameLayout
-                    android:layout_width="236dp"
-                    android:layout_height="226dp"
-                    android:layout_gravity="center_horizontal"
-                    android:layout_marginTop="4dp">
+                    android:layout_width="match_parent"
+                    android:layout_height="226dp">
 
-                    <View
-                        android:layout_width="236dp"
-                        android:layout_height="226dp"
-                        android:background="@drawable/bg_dpad_ambient_glow" />
+                    <TextView
+                        android:id="@+id/btnLaunchPs3"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:layout_gravity="top|start"
+                        android:background="@drawable/bg_ps3_corner_btn"
+                        android:clickable="true"
+                        android:elevation="3dp"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:letterSpacing="0.06"
+                        android:minWidth="56dp"
+                        android:paddingHorizontal="14dp"
+                        android:text="PS3"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
 
                     <FrameLayout
-                        android:layout_width="206dp"
-                        android:layout_height="206dp"
-                        android:layout_gravity="center"
-                        android:background="@drawable/bg_dpad_outer_ring">
+                        android:id="@+id/btnVoiceAssistant"
+                        android:layout_width="42dp"
+                        android:layout_height="42dp"
+                        android:layout_gravity="top|end"
+                        android:background="@drawable/bg_mic_corner_btn"
+                        android:clickable="true"
+                        android:contentDescription="Voice Assistant"
+                        android:elevation="3dp"
+                        android:focusable="true">
 
-                        <!-- Up Sector -->
-                        <FrameLayout
-                            android:id="@+id/btnUp"
-                            android:layout_width="76dp"
-                            android:layout_height="58dp"
-                            android:layout_gravity="top|center_horizontal"
-                            android:background="@drawable/bg_dpad_sector_ripple"
-                            android:clickable="true"
-                            android:focusable="true">
-
-                            <ImageView
-                                android:layout_width="22dp"
-                                android:layout_height="22dp"
-                                android:layout_gravity="center"
-                                android:contentDescription="Atas"
-                                android:src="@drawable/ic_arrow_up" />
-                        </FrameLayout>
-
-                        <!-- Down Sector -->
-                        <FrameLayout
-                            android:id="@+id/btnDown"
-                            android:layout_width="76dp"
-                            android:layout_height="58dp"
-                            android:layout_gravity="bottom|center_horizontal"
-                            android:background="@drawable/bg_dpad_sector_ripple"
-                            android:clickable="true"
-                            android:focusable="true">
-
-                            <ImageView
-                                android:layout_width="22dp"
-                                android:layout_height="22dp"
-                                android:layout_gravity="center"
-                                android:contentDescription="Bawah"
-                                android:src="@drawable/ic_arrow_down" />
-                        </FrameLayout>
-
-                        <!-- Left Sector -->
-                        <FrameLayout
-                            android:id="@+id/btnLeft"
-                            android:layout_width="58dp"
-                            android:layout_height="76dp"
-                            android:layout_gravity="start|center_vertical"
-                            android:background="@drawable/bg_dpad_sector_ripple"
-                            android:clickable="true"
-                            android:focusable="true">
-
-                            <ImageView
-                                android:layout_width="22dp"
-                                android:layout_height="22dp"
-                                android:layout_gravity="center"
-                                android:contentDescription="Kiri"
-                                android:src="@drawable/ic_arrow_left" />
-                        </FrameLayout>
-
-                        <!-- Right Sector -->
-                        <FrameLayout
-                            android:id="@+id/btnRight"
-                            android:layout_width="58dp"
-                            android:layout_height="76dp"
-                            android:layout_gravity="end|center_vertical"
-                            android:background="@drawable/bg_dpad_sector_ripple"
-                            android:clickable="true"
-                            android:focusable="true">
-
-                            <ImageView
-                                android:layout_width="22dp"
-                                android:layout_height="22dp"
-                                android:layout_gravity="center"
-                                android:contentDescription="Kanan"
-                                android:src="@drawable/ic_arrow_right" />
-                        </FrameLayout>
-
-                        <!-- Inner Recessed Ring & Glossy Red OK Button -->
-                        <FrameLayout
-                            android:layout_width="86dp"
-                            android:layout_height="86dp"
+                        <ImageView
+                            android:layout_width="20dp"
+                            android:layout_height="20dp"
                             android:layout_gravity="center"
-                            android:background="@drawable/bg_dpad_inner_well">
+                            android:contentDescription="Voice Assistant"
+                            android:src="@drawable/ic_mic" />
+                    </FrameLayout>
 
-                            <TextView
-                                android:id="@+id/btnOk"
-                                android:layout_width="72dp"
-                                android:layout_height="72dp"
-                                android:layout_gravity="center"
-                                android:background="@drawable/bg_dpad_ok_glossy"
+                    <FrameLayout
+                        android:layout_width="226dp"
+                        android:layout_height="226dp"
+                        android:layout_gravity="center">
+
+                        <View
+                            android:layout_width="226dp"
+                            android:layout_height="226dp"
+                            android:background="@drawable/bg_dpad_ambient_glow" />
+
+                        <FrameLayout
+                            android:layout_width="204dp"
+                            android:layout_height="204dp"
+                            android:layout_gravity="center"
+                            android:background="@drawable/bg_dpad_outer_ring">
+
+                            <FrameLayout
+                                android:id="@+id/btnUp"
+                                android:layout_width="76dp"
+                                android:layout_height="58dp"
+                                android:layout_gravity="top|center_horizontal"
+                                android:background="@drawable/bg_dpad_sector_ripple"
                                 android:clickable="true"
-                                android:elevation="4dp"
-                                android:focusable="true"
-                                android:gravity="center"
-                                android:text="OK"
-                                android:textColor="#FFFFFF"
-                                android:textSize="16sp"
-                                android:textStyle="bold" />
+                                android:focusable="true">
+
+                                <ImageView
+                                    android:layout_width="22dp"
+                                    android:layout_height="22dp"
+                                    android:layout_gravity="center"
+                                    android:contentDescription="Atas"
+                                    android:src="@drawable/ic_arrow_up" />
+                            </FrameLayout>
+
+                            <FrameLayout
+                                android:id="@+id/btnDown"
+                                android:layout_width="76dp"
+                                android:layout_height="58dp"
+                                android:layout_gravity="bottom|center_horizontal"
+                                android:background="@drawable/bg_dpad_sector_ripple"
+                                android:clickable="true"
+                                android:focusable="true">
+
+                                <ImageView
+                                    android:layout_width="22dp"
+                                    android:layout_height="22dp"
+                                    android:layout_gravity="center"
+                                    android:contentDescription="Bawah"
+                                    android:src="@drawable/ic_arrow_down" />
+                            </FrameLayout>
+
+                            <FrameLayout
+                                android:id="@+id/btnLeft"
+                                android:layout_width="58dp"
+                                android:layout_height="76dp"
+                                android:layout_gravity="start|center_vertical"
+                                android:background="@drawable/bg_dpad_sector_ripple"
+                                android:clickable="true"
+                                android:focusable="true">
+
+                                <ImageView
+                                    android:layout_width="22dp"
+                                    android:layout_height="22dp"
+                                    android:layout_gravity="center"
+                                    android:contentDescription="Kiri"
+                                    android:src="@drawable/ic_arrow_left" />
+                            </FrameLayout>
+
+                            <FrameLayout
+                                android:id="@+id/btnRight"
+                                android:layout_width="58dp"
+                                android:layout_height="76dp"
+                                android:layout_gravity="end|center_vertical"
+                                android:background="@drawable/bg_dpad_sector_ripple"
+                                android:clickable="true"
+                                android:focusable="true">
+
+                                <ImageView
+                                    android:layout_width="22dp"
+                                    android:layout_height="22dp"
+                                    android:layout_gravity="center"
+                                    android:contentDescription="Kanan"
+                                    android:src="@drawable/ic_arrow_right" />
+                            </FrameLayout>
+
+                            <FrameLayout
+                                android:layout_width="86dp"
+                                android:layout_height="86dp"
+                                android:layout_gravity="center"
+                                android:background="@drawable/bg_dpad_inner_well">
+
+                                <TextView
+                                    android:id="@+id/btnOk"
+                                    android:layout_width="72dp"
+                                    android:layout_height="72dp"
+                                    android:layout_gravity="center"
+                                    android:background="@drawable/bg_dpad_ok_glossy"
+                                    android:clickable="true"
+                                    android:elevation="4dp"
+                                    android:focusable="true"
+                                    android:gravity="center"
+                                    android:text="OK"
+                                    android:textColor="#FFFFFF"
+                                    android:textSize="16sp"
+                                    android:textStyle="bold" />
+                            </FrameLayout>
                         </FrameLayout>
                     </FrameLayout>
                 </FrameLayout>
 
-                <!-- Audio Controls Row -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -585,7 +602,6 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- SECTION 2 (BELOW NAVIGASI & AUDIO): KONTROL CEPAT -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -604,7 +620,6 @@
                     android:textSize="11.5sp"
                     android:textStyle="bold" />
 
-                <!-- Row 1: Daya TV & Sumber -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -710,7 +725,6 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- Row 2: Setelan & Keyboard -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -820,7 +834,6 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- Bottom Premium 4-Tab Navigation Dock -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="64dp"
@@ -834,7 +847,6 @@
         android:paddingHorizontal="6dp"
         android:paddingVertical="5dp">
 
-        <!-- Tab 1: Home (Active Pill) -->
         <LinearLayout
             android:id="@+id/btnHome"
             android:layout_width="0dp"
@@ -862,7 +874,6 @@
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Tab 2: Kembali -->
         <LinearLayout
             android:id="@+id/btnBack"
             android:layout_width="0dp"
@@ -890,7 +901,6 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- Tab 3: Keyboard -->
         <LinearLayout
             android:id="@+id/btnDockKeyboard"
             android:layout_width="0dp"
@@ -918,9 +928,8 @@
                 android:textSize="11sp" />
         </LinearLayout>
 
-        <!-- Tab 4: Scan -->
         <LinearLayout
-            android:id="@+id/btnDockScan"
+            android:id="@+id/btnDockScreenshot"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_marginStart="4dp"
@@ -934,16 +943,17 @@
             <ImageView
                 android:layout_width="20dp"
                 android:layout_height="20dp"
-                android:contentDescription="Scan"
-                android:src="@drawable/ic_nav_scan" />
+                android:contentDescription="Screenshot"
+                android:src="@drawable/ic_nav_screenshot" />
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Scan"
-                android:textColor="#9CA3AF"
-                android:textSize="11sp" />
+                android:text="Screenshot"
+                android:textColor="#E4E4E7"
+                android:textSize="11sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 </FrameLayout>

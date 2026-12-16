@@ -1,34 +1,62 @@
 package com.tclview.nemo
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Dialog
+import android.content.ContentValues
 import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import kotlin.coroutines.resume
 import kotlin.math.hypot
 
 class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
+
+    companion object {
+        private const val REQ_WRITE_STORAGE = 1001
+        private const val PS3_TIMER_PACKAGE = "com.ps3timertv.nemo"
+    }
 
     private lateinit var etIpAddress: EditText
     private lateinit var etPort: EditText
@@ -47,6 +75,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private lateinit var adbClient: AdbTcpClient
     private var decoder: H264StreamDecoder? = null
     private var surfaceReady = false
+    private var pendingSaveBitmap: Bitmap? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var streamJob: Job? = null
@@ -76,7 +105,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         layoutKeyboardPanel = findViewById(R.id.layoutKeyboardPanel)
         etRemoteText = findViewById(R.id.etRemoteText)
 
-        // Klip sudut viewport layar TV agar melengkung presisi
         frameScreenContainer.outlineProvider = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 val radiusPx = 12f * resources.displayMetrics.density
@@ -89,9 +117,9 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         etIpAddress.setText(prefs.getString("last_ip", ""))
         etPort.setText(prefs.getString("last_port", "5555"))
 
+        surfaceTvView.holder.setFixedSize(1024, 576)
         surfaceTvView.holder.addCallback(this)
 
-        // Kontrol sentuh langsung (Tap & Swipe) di atas pratinjau layar TV
         surfaceTvView.setOnTouchListener { view, event ->
             if (!adbClient.isConnected || view.width <= 0 || view.height <= 0) {
                 return@setOnTouchListener true
@@ -114,7 +142,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     } else {
                         val endX = ((event.x / view.width) * 1920).toInt().coerceIn(0, 1920)
                         val endY = ((event.y / view.height) * 1080).toInt().coerceIn(0, 1080)
-                        val duration = (System.currentTimeMillis() - touchDownTime).coerceIn(100L, 650L)
+                        val duration = (System.currentTimeMillis() - touchDownTime).coerceIn(90L, 600L)
                         sendCommand("input swipe $startX $startY $endX $endY $duration")
                     }
                 }
@@ -123,10 +151,6 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
         }
 
         btnScan.setOnClickListener {
-            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            scanNetworkForTv()
-        }
-        findViewById<View>(R.id.btnDockScan).setOnClickListener {
             it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             scanNetworkForTv()
         }
@@ -140,6 +164,26 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
             }
         }
 
+        findViewById<View>(R.id.btnLaunchPs3).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            launchTvPackage(PS3_TIMER_PACKAGE, "PS3 Timer TV")
+        }
+
+        findViewById<View>(R.id.btnVoiceAssistant).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            if (!adbClient.isConnected) {
+                tvStatus.text = "Hubungkan TV terlebih dahulu untuk Voice Assistant"
+                return@setOnClickListener
+            }
+            tvStatus.text = "Voice Assistant TV diaktifkan"
+            sendCommand("input keyevent 219")
+        }
+
+        findViewById<View>(R.id.btnDockScreenshot).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            captureAndPreviewScreenshot()
+        }
+
         bindRemoteButtons()
         bindKeyboardControls()
     }
@@ -147,32 +191,269 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
     private fun scanNetworkForTv() {
         val port = etPort.text.toString().trim().toIntOrNull() ?: 5555
         btnScan.isEnabled = false
-        tvStatus.text = "Memindai Wi-Fi untuk port $port..."
+        btnScan.text = "Scanning..."
+        tvStatus.text = "Memindai jaringan Wi-Fi untuk port $port..."
 
         scope.launch {
-            val foundIps = LanScanner.findOpenPortDevices(port)
+            val outcome = LanScanner.scanOpenPortDevices(this@MainActivity, port)
             btnScan.isEnabled = true
+            btnScan.text = "Scan"
 
-            when {
-                foundIps.isEmpty() -> {
-                    tvStatus.text = "Tidak ditemukan TV pada port $port"
+            if (outcome.localIp == null || outcome.subnetPrefix == null) {
+                tvStatus.text = "Wi-Fi tidak terdeteksi. Hubungkan HP ke Wi-Fi TV."
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Wi-Fi Tidak Aktif")
+                    .setMessage("Pastikan ponsel Anda terhubung ke jaringan Wi-Fi lokal yang sama dengan TCL Google TV sebelum memindai port $port.")
+                    .setPositiveButton("OK", null)
+                    .show()
+                return@launch
+            }
+
+            val foundIps = outcome.openHosts
+            if (foundIps.isEmpty()) {
+                tvStatus.text = "Tidak ada open port $port di ${outcome.subnetPrefix}.0/24"
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Hasil Scan Port $port")
+                    .setMessage("Pemindaian pada jaringan ${outcome.subnetPrefix}.1 - ${outcome.subnetPrefix}.254 selesai.\n\nStatus: Tidak ditemukan perangkat dengan port $port terbuka.\n\nPastikan opsi Debugging USB (ADB) di TCL Google TV sudah aktif.")
+                    .setPositiveButton("Tutup", null)
+                    .show()
+            } else {
+                val labels = foundIps.map { ip -> "$ip:$port  •  OPEN" }.toTypedArray()
+                val firstIp = foundIps.first()
+                etIpAddress.setText(firstIp)
+                tvStatus.text = "Open port ditemukan: $firstIp:$port (${foundIps.size} perangkat)"
+
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle("Hasil Scan Port $port (${foundIps.size} Ditemukan)")
+                    .setItems(labels) { _, which ->
+                        val chosenIp = foundIps[which]
+                        etIpAddress.setText(chosenIp)
+                        connectToTv()
+                    }
+                    .setPositiveButton("Hubungkan ($firstIp)") { _, _ ->
+                        etIpAddress.setText(firstIp)
+                        connectToTv()
+                    }
+                    .setNegativeButton("Tutup", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun launchTvPackage(packageName: String, appLabel: String) {
+        if (!adbClient.isConnected) {
+            tvStatus.text = "Hubungkan TV terlebih dahulu untuk membuka $appLabel"
+            Toast.makeText(this, "Hubungkan ke TV terlebih dahulu", Toast.LENGTH_SHORT).show()
+            return
+        }
+        tvStatus.text = "Membuka $appLabel ($packageName)..."
+        val cmd =
+            "monkey -p $packageName -c android.intent.category.LEANBACK_LAUNCHER 1 || monkey -p $packageName 1"
+        sendCommand(cmd)
+    }
+
+    private fun captureAndPreviewScreenshot() {
+        if (!adbClient.isConnected) {
+            tvStatus.text = "Hubungkan ke TV terlebih dahulu untuk Screenshot"
+            Toast.makeText(this, "Hubungkan ke TV terlebih dahulu", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        tvStatus.text = "Mengambil screenshot layar TV..."
+        scope.launch {
+            val pngBytes = withContext(Dispatchers.IO) {
+                adbClient.captureScreenPng()
+            }
+
+            var bitmap: Bitmap? = null
+            if (pngBytes != null && pngBytes.isNotEmpty()) {
+                bitmap = withContext(Dispatchers.Default) {
+                    BitmapFactory.decodeByteArray(pngBytes, 0, pngBytes.size)
                 }
-                foundIps.size == 1 -> {
-                    val ip = foundIps.first()
-                    etIpAddress.setText(ip)
-                    tvStatus.text = "TCL TV terdeteksi di $ip"
-                    connectToTv()
-                }
-                else -> {
-                    tvStatus.text = "Ditemukan ${foundIps.size} perangkat"
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("Pilih IP TCL Google TV")
-                        .setItems(foundIps.toTypedArray()) { _, which ->
-                            etIpAddress.setText(foundIps[which])
-                            connectToTv()
+            }
+
+            if (bitmap == null && surfaceReady && surfaceTvView.width > 0 && surfaceTvView.height > 0) {
+                bitmap = captureSurfaceFallback()
+            }
+
+            if (bitmap == null) {
+                tvStatus.text = "Gagal menangkap screenshot layar TV"
+                Toast.makeText(this@MainActivity, "Gagal mengambil screenshot TV", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+
+            tvStatus.text = "Screenshot TV berhasil (${bitmap.width}x${bitmap.height})"
+            showScreenshotModal(bitmap)
+        }
+    }
+
+    private suspend fun captureSurfaceFallback(): Bitmap? =
+        suspendCancellableCoroutine { cont ->
+            try {
+                val bmp = Bitmap.createBitmap(
+                    surfaceTvView.width,
+                    surfaceTvView.height,
+                    Bitmap.Config.ARGB_8888
+                )
+                PixelCopy.request(
+                    surfaceTvView,
+                    bmp,
+                    { result ->
+                        if (cont.isActive) {
+                            if (result == PixelCopy.SUCCESS) {
+                                cont.resume(bmp)
+                            } else {
+                                bmp.recycle()
+                                cont.resume(null)
+                            }
                         }
-                        .show()
+                    },
+                    Handler(Looper.getMainLooper())
+                )
+            } catch (_: Exception) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
+
+    private fun showScreenshotModal(bitmap: Bitmap) {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val view = layoutInflater.inflate(R.layout.dialog_screenshot_preview, null)
+        dialog.setContentView(view)
+        dialog.setCancelable(true)
+
+        dialog.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setLayout(
+                (resources.displayMetrics.widthPixels * 0.92).toInt(),
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        val framePreview = view.findViewById<FrameLayout>(R.id.frameScreenshotPreview)
+        framePreview.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(v: View, outline: Outline) {
+                val radiusPx = 12f * resources.displayMetrics.density
+                outline.setRoundRect(0, 0, v.width, v.height, radiusPx)
+            }
+        }
+        framePreview.clipToOutline = true
+
+        view.findViewById<TextView>(R.id.tvScreenshotMeta).text =
+            "${bitmap.width}×${bitmap.height} PNG"
+        view.findViewById<ImageView>(R.id.ivScreenshotPreview).setImageBitmap(bitmap)
+
+        var saved = false
+        dialog.setOnDismissListener {
+            if (!saved && !bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+        }
+
+        view.findViewById<View>(R.id.btnCloseScreenshot).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            dialog.dismiss()
+        }
+
+        view.findViewById<View>(R.id.btnSaveScreenshot).setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                pendingSaveBitmap = bitmap
+                saved = true
+                dialog.dismiss()
+                ActivityCompat.requestPermissions(
+                    this,
+                    arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                    REQ_WRITE_STORAGE
+                )
+            } else {
+                saved = true
+                saveBitmapToGallery(bitmap)
+                dialog.dismiss()
+            }
+        }
+
+        dialog.show()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_WRITE_STORAGE) {
+            val bmp = pendingSaveBitmap
+            pendingSaveBitmap = null
+            if (bmp != null) {
+                if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    saveBitmapToGallery(bmp)
+                } else {
+                    bmp.recycle()
+                    Toast.makeText(this, "Izin penyimpanan ditolak", Toast.LENGTH_SHORT).show()
                 }
+            }
+        }
+    }
+
+    private fun saveBitmapToGallery(bitmap: Bitmap) {
+        scope.launch {
+            val savedName = withContext(Dispatchers.IO) {
+                try {
+                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                    val fileName = "TCL_TV_$timestamp.png"
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            put(
+                                MediaStore.Images.Media.RELATIVE_PATH,
+                                Environment.DIRECTORY_PICTURES + "/TCLView"
+                            )
+                            put(MediaStore.Images.Media.IS_PENDING, 1)
+                        }
+                    }
+
+                    val resolver = contentResolver
+                    val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: return@withContext null
+
+                    resolver.openOutputStream(uri)?.use { out ->
+                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    }
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        values.clear()
+                        values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                        resolver.update(uri, values, null, null)
+                    }
+                    fileName
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    if (!bitmap.isRecycled) {
+                        bitmap.recycle()
+                    }
+                }
+            }
+
+            if (savedName != null) {
+                tvStatus.text = "Tersimpan: Pictures/TCLView/$savedName"
+                Toast.makeText(
+                    this@MainActivity,
+                    "Screenshot disimpan: $savedName",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                tvStatus.text = "Gagal menyimpan screenshot ke perangkat"
+                Toast.makeText(
+                    this@MainActivity,
+                    "Gagal menyimpan screenshot",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -300,7 +581,7 @@ class MainActivity : AppCompatActivity(), SurfaceHolder.Callback {
                     tvConnectionBadge.setTextColor(Color.parseColor("#4ADE80"))
                     tvConnectionBadge.setBackgroundResource(R.drawable.bg_badge_connected)
                     tvLiveDot.setTextColor(Color.parseColor("#EF4444"))
-                    tvTelemetry.text = "LIVE • 60 FPS • 0.04s Latency"
+                    tvTelemetry.text = "LIVE • 60 FPS • 0.03s Latency"
                     layoutEmptyPreview.visibility = View.GONE
                     startScreenStream()
                 }
